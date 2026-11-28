@@ -357,10 +357,18 @@ var FACTS = [{"stat": "1 cigarette", "text": "a day carries about half the heart
   function later(fn,ms){timers.push(setTimeout(fn,ms));}
   function every(fn,ms){timers.push(setInterval(fn,ms));}
   function clearAll(){timers.forEach(function(t){clearTimeout(t);clearInterval(t);});timers=[];}
+  // Idempotent: scenes re-render several times a second, so asking for the text that is already
+  // showing (or already fading in) does nothing.
   function fadeText(el,text){
+    if(!STILL&&el._want===text)return;
+    el._want=text;
     if(STILL||el.textContent===text){el.textContent=text;el.style.opacity=1;return;}
-    el.style.opacity=0; setTimeout(function(){el.textContent=text;el.style.opacity=1;},600);
+    el.style.opacity=0; setTimeout(function(){el.textContent=el._want;el.style.opacity=1;},600);
   }
+  // Every step inside a scene comes from the wall clock too (ms since this scene's slot began),
+  // so a TV that reloads mid-scene lands on the same step as every other TV.
+  var SCENE_T0=Date.now();
+  function since(){return Math.max(0,Date.now()-SCENE_T0);}
   function cue(text){fadeText($('cue'),text);}
 
   function shuffle(a){a=a.slice();for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;}return a;}
@@ -416,56 +424,55 @@ var FACTS = [{"stat": "1 cigarette", "text": "a day carries about half the heart
         for(var k=0;k<2;k++){ if(labels[k].textContent!==name)labels[k].textContent=name; if(counts[k].textContent!==String(count))counts[k].textContent=count; }
       }
       if(STILL){draw(0.55,'Breathe in',2);cue('Breath 1 of 3');return;}
-      var t0=Date.now(), lastBreath=0, raf=window.requestAnimationFrame||function(f){return setTimeout(f,33);};
+      var raf=window.requestAnimationFrame||function(f){return setTimeout(f,33);};
       function frame(){
         if(!el.classList.contains('go'))return;          // scene has moved on
-        var t=(Date.now()-t0)/1000, n=Math.floor(t/CYCLE), c=t-n*CYCLE, acc=0, i=0;
+        var t=since()/1000, n=Math.floor(t/CYCLE), c=t-n*CYCLE, acc=0, i=0;
         while(c>=acc+PH[i].d){acc+=PH[i].d;i++;}
         var into=c-acc, p=into/PH[i].d, level=i===0?ease(p):i===1?1:1-ease(p);
         draw(level,PH[i].n,Math.max(1,Math.ceil(PH[i].d-into)));
-        if(n!==lastBreath||t<0.1){lastBreath=n;cue('Breath '+Math.min(n+1,3)+' of 3');}
+        cue('Breath '+Math.min(n+1,3)+' of 3');
         raf(frame);
       }
-      cue('Breath 1 of 3'); frame();
+      frame();
     }},
     shoulders:{line:"In the meantime, roll your shoulders. Slowly.", ms:24000, start:function(el){
       var words=[$('w-up'),$('w-back'),$('w-down')], pips=[].slice.call($('pips').children);
-      words.forEach(function(w){w.classList.remove('on');}); pips.forEach(function(p){p.classList.remove('done');});
-      var step=0, roll=0; cue('Roll 1 of 5');
-      function beat(){
-        words.forEach(function(w){w.classList.remove('on');});
-        if(roll>=5)return;
-        words[step].classList.add('on');
-        step++;
-        if(step===3){step=0; pips[roll].classList.add('done'); roll++;
-          if(roll<5){later(function(){cue('Roll '+(roll+1)+' of 5');},700);}
-          else{later(function(){words.forEach(function(w){w.classList.remove('on');});cue('Lovely. Shoulders feel lighter?');},1100);}
-        }
+      // One word every 1.1 s (up, back, down = one roll), 5 rolls; the roll counter moves 0.7 s
+      // after a roll finishes, and the sign-off shows 1.1 s after the last one.
+      var BEAT=1100;
+      function render(){
+        var ms=since(), k=Math.floor(ms/BEAT), done=Math.min(5,Math.floor((k+1)/3));
+        words.forEach(function(w,j){w.classList.toggle('on',k<15&&j===k%3);});
+        pips.forEach(function(p,j){p.classList.toggle('done',j<done);});
+        if(ms>=14*BEAT+BEAT){cue('Lovely. Shoulders feel lighter?');return;}
+        var shown=0; for(var r=1;r<5;r++)if(ms>=(3*r-1)*BEAT+700)shown=r;
+        cue('Roll '+(shown+1)+' of 5');
       }
-      beat(); every(beat,1100);
+      render(); every(render,100);
     }},
     tension:{line:"In the meantime, let go of some tension.", ms:30000, start:function(){
       var items=["Unclench your jaw","Drop your shoulders","Relax your hands","Feet flat on the floor","One long breath out"];
       var box=$('tlist'); box.innerHTML=items.map(function(t){return '<div class="row"><span class="box"></span>'+t+'</div>';}).join('');
-      var rows=[].slice.call(box.children), i=0; cue('');
-      function nextRow(){
-        if(i>0){rows[i-1].classList.remove('now');rows[i-1].classList.add('did');}
-        if(i<rows.length){rows[i].classList.add('now');i++;}
-        else{cue('Better?');}
+      var rows=[].slice.call(box.children);
+      function render(){                                   // a new row every 4.5 s
+        var k=Math.floor(since()/4500);
+        rows.forEach(function(r,j){r.classList.toggle('did',j<k);r.classList.toggle('now',j===k);});
+        cue(k>=rows.length?'Better?':'');
       }
-      nextRow(); every(nextRow,4500);
+      render(); every(render,200);
     }},
     question:{line:"In the meantime, think of one thing to ask.", ms:36000, start:function(){
       var q=$('q'); cue('');
       if(STILL){fadeText(q,QUESTIONS[IDX%QUESTIONS.length]);return;}
-      function show(){fadeText(q,QUESTIONS[qIndex%QUESTIONS.length]);qIndex++;}
-      show(); every(show,6000);
+      function show(){fadeText(q,QUESTIONS[(qIndex+Math.floor(since()/6000))%QUESTIONS.length]);}
+      show(); every(show,200);
     }},
     affirm:{line:"In the meantime, a little reminder.", ms:22000, start:function(){
       var a=$('aff'); cue('');
       if(STILL){fadeText(a,AFFIRM[IDX%AFFIRM.length]);return;}
-      function show(){fadeText(a,AFFIRM[aIndex%AFFIRM.length]);aIndex++;}
-      show(); every(show,7000);
+      function show(){fadeText(a,AFFIRM[(aIndex+Math.floor(since()/7000))%AFFIRM.length]);}
+      show(); every(show,200);
     }},
     fact:{line:"In the meantime, here's a quick health fact.", ms:16000, start:function(){
       var f=STILL?FACTS[IDX%FACTS.length]:FACTS[nextFact%FACTS.length], card=$('card');
@@ -476,7 +483,7 @@ var FACTS = [{"stat": "1 cigarette", "text": "a day carries about half the heart
       function fitStat(){var size=150; st.style.fontSize=size+'px';
         while(f.stat&&st.scrollWidth>st.clientWidth&&size>70){size-=6;st.style.fontSize=size+'px';}}
       fitStat(); if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fitStat);
-      card.style.transform='rotate('+((STILL?IDX%2:Math.random()<.5)?-1.5:1.5)+'deg)';
+      card.style.transform='rotate('+((STILL?IDX%2:nextFact%2)?-1.5:1.5)+'deg)';   // same tilt on every TV
       cue('');
     }}
   };
@@ -486,8 +493,9 @@ var FACTS = [{"stat": "1 cigarette", "text": "a day carries about half the heart
   var current=null, lastChange=Date.now(), nextFact=0;
   var SPEED=+params.get('speed')||1;
 
-  function play(name){
+  function play(name,t0){
     clearAll();
+    SCENE_T0=t0||Date.now();
     if(!SCENES[name])name='fact';
     var sc=SCENES[name], el=$('s-'+name);
     if(current&&current!==el){current.classList.remove('on','go');}
@@ -517,8 +525,8 @@ var FACTS = [{"stat": "1 cigarette", "text": "a day carries about half the heart
         var k=0; for(var j=0;j<i;j++)if(SLOTS[j].fact)k++;
         nextFact=PERM[(cyc*FPL+k)%FACTS.length];          // walks through all facts before repeating
         qIndex=(cyc*6)%QUESTIONS.length; aIndex=(cyc*3)%AFFIRM.length;
-        var name=SLOTS[i].name;
-        if(current){ current.classList.remove('on'); setTimeout(function(){play(name);},700); } else play(name);
+        var name=SLOTS[i].name, t0=(cyc*LOOP+SLOTS[i].start)/SPEED+700;   // content starts after the 0.7 s fade-out
+        if(current){ current.classList.remove('on'); setTimeout(function(){play(name,t0);},700); } else play(name,t0);
       }
       var rem=(SLOTS[i].start+SLOTS[i].ms-t)/SPEED;
       clearTimeout(schedTimer); schedTimer=setTimeout(schedule,Math.max(50,Math.min(rem+30,5000)));
@@ -541,7 +549,7 @@ var FACTS = [{"stat": "1 cigarette", "text": "a day carries about half the heart
   }
 
   // Auto-update: check every 2 minutes whether a newer version is published; reload if so
-  var VERSION='20261126161331';
+  var VERSION='20261128090804';
   setInterval(function(){
     if(STILL)return;
     try{
