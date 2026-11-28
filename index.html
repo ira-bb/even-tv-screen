@@ -548,19 +548,27 @@ var FACTS = [{"stat": "1 cigarette", "text": "a day carries about half the heart
     req(); document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible')req();});
   }
 
+  // Reload onto a URL the browser has never cached (?v=<version>), keeping any other parameters.
+  // GitHub Pages lets browsers cache the page for 10 min, so a plain reload could fetch the old
+  // page again and keep reloading every 2 min until the cache expired.
+  function freshLoad(v){
+    var q=location.search.replace(/^\?/,'').split('&').filter(function(p){return p&&p.indexOf('v=')!==0;});
+    q.push('v='+encodeURIComponent(v||VERSION+'-'+Date.now()));
+    location.replace(location.pathname+'?'+q.join('&'));
+  }
   // Auto-update: check every 2 minutes whether a newer version is published; reload if so
-  var VERSION='20261128090804';
+  var VERSION='20261128091214';
   setInterval(function(){
     if(STILL)return;
     try{
       var x=new XMLHttpRequest(); x.open('GET','version.txt?'+Date.now(),true);
-      x.onload=function(){ var v=(x.responseText||'').replace(/\s/g,''); if(x.status===200&&v&&v!==VERSION)location.reload(); };
+      x.onload=function(){ var v=(x.responseText||'').replace(/\s/g,''); if(x.status===200&&v&&v!==VERSION)freshLoad(v); };
       x.send();
     }catch(e){}
   },120000);
 
   // Reload every 6 hours so updates reach the TVs without anyone touching them
-  setTimeout(function(){location.reload();},6*60*60*1000);
+  setTimeout(function(){freshLoad(null);},6*60*60*1000);
 })();
 </script>
 </body>
